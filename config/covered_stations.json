@@ -1,5 +1,5 @@
 {
-  "_comment": "Stations on the NIMH 'Измервания в точки' table that already reach the WMO/SYNOP exchange (available on Stringmeteo), so they are NOT recorded. Names must match the NIMH table exactly. Every other station on the table is recorded, including any new one NIMH adds later. Remove a name here to start recording that station.",
+  "_comment": "Stations on the NIMH 'Измервания в точки' table that already reach the WMO/SYNOP exchange (available on Stringmeteo), so they are NOT recorded. Names must match the NIMH table exactly. Every other station on the table is recorded, including any new one NIMH adds later. Remove a name here to start recording that station. \"Силистра НИМХ\" is the same station as Stringmeteo's Силистра (15550).",
   "stations": [
     "Ново село",
     "Видин",
@@ -14,6 +14,7 @@
     "Русе",
     "Разград",
     "Силистра",
+    "Силистра НИМХ",
     "Варна",
     "Шабла",
     "Калиакра",
