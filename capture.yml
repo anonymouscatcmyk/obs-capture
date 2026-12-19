@@ -1,0 +1,55 @@
+name: Capture NIMH observations
+
+on:
+  schedule:
+    # Every 30 minutes, at minutes 17 and 47 (UTC), avoiding the busy :00/:30 slots.
+    # NIMH publishes a new term every 3 hours, so this gives six chances per term.
+    # GitHub's own schedule can start late; cron-job.org can trigger the
+    # workflow_dispatch below at exact times, with this schedule kept as a fallback.
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: capture
+  cancel-in-progress: false
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Capture
+        id: capture
+        continue-on-error: true
+        run: python scripts/capture.py
+
+      - name: Commit new data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898341+github-actions[bot]@users.noreply.github.com"
+          git add data archive
+          if git diff --cached --quiet; then
+            echo "Nothing new"
+          else
+            git commit -m "Observations $(date -u +'%Y-%m-%d %H:%M') UTC"
+            for i in 1 2 3; do
+              git pull --rebase && git push && break
+              sleep 10
+            done
+          fi
+
+      - name: Mark run as failed if capture failed
+        if: steps.capture.outcome == 'failure'
+        run: exit 1
