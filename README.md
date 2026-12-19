@@ -1,7 +1,7 @@
-# NIMH observations capture
+# obs-capture — NIMH observations
 
 NIMH (meteo.bg) publishes the latest station observations every 3 hours, but keeps no public archive of them.
-This repository checks the two pages every hour with GitHub Actions and keeps a record:
+This repository checks the two pages every 30 minutes with GitHub Actions and keeps a record:
 
 - **Table** – https://meteo.bg/bg/izmervania/tochki (station, time, temperature, weather, wind speed and direction, pressure)
 - **Map** – https://meteo.bg/bg/meteoNow (image `Observations.png`, saved whenever it changes)
@@ -35,6 +35,6 @@ A term is lost only if NIMH replaces it before any run sees it (i.e. if all six 
 GitHub's scheduler can start runs late or skip them. cron-job.org can start the workflow on time instead:
 
 1. GitHub token: Settings → Developer settings → Personal access tokens → Fine-grained tokens. Give it access to this repository with Actions = "Read and write" (an existing token can be edited to add this repository).
-2. cron-job.org → Create cronjob. URL: `https://api.github.com/repos/<owner>/<repo>/actions/workflows/capture.yml/dispatches`. Schedule: every 30 minutes (e.g. minutes 17 and 47).
+2. cron-job.org → Create cronjob. URL: `https://api.github.com/repos/anonymouscatcmyk/obs-capture/actions/workflows/capture.yml/dispatches`. Schedule: every 30 minutes (e.g. minutes 17 and 47).
 3. Advanced: method POST; headers `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `Content-Type: application/json`; body `{"ref":"main"}`.
 4. Test run: response 204 = accepted.
