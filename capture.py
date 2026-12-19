@@ -1,0 +1,246 @@
+"""
+Capture NIMH station observations that are published on meteo.bg but not archived publicly.
+
+Sources
+  * https://meteo.bg/bg/izmervania/tochki  - table of the latest observation term (every 3 h)
+  * https://meteo.bg/bg/meteoNow           - map image of the same term
+    (the image itself is https://info.meteo.bg/i/meteo/png/0/Observations.png, overwritten each term)
+
+What is stored
+  * data/observations.csv  - one row per station and observation term, ONLY for stations that are
+                             NOT listed in config/covered_stations.json (i.e. not already available
+                             from the WMO/SYNOP exchange via Stringmeteo). Any station that appears on
+                             the NIMH table and is not in that list is kept automatically.
+  * data/revisions.csv     - if NIMH later shows different values for a station/term already stored,
+                             the new values are logged here (the first capture stays in observations.csv)
+  * archive/map/YYYY/MM/   - every new version of the map image (saved only when its content changes)
+  * data/runs.csv          - one line per run that added rows, saved a map or failed
+
+Notes
+  * meteo.bg answers these pages with HTTP 404 but still sends the full page, so the status code is ignored.
+  * The time on the page ("19.12.2026 г.14ч.") is local Sofia time; obs_utc is derived from it.
+  * Values are stored exactly as shown (e.g. "-0" for temperatures just below zero is kept as text).
+"""
+
+import csv
+import hashlib
+import html
+import json
+import os
+import re
+import sys
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+import requests
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TABLE_URL = "https://meteo.bg/bg/izmervania/tochki"
+MAP_PAGE_URL = "https://meteo.bg/bg/meteoNow"
+MAP_FALLBACK_URL = "https://info.meteo.bg/i/meteo/png/0/Observations.png"
+SOFIA = ZoneInfo("Europe/Sofia")
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                  "Chrome/124.0 Safari/537.36",
+    "Accept-Language": "bg,en;q=0.8",
+    "Referer": "https://meteo.bg/bg/meteoNow",
+}
+
+OBS_FIELDS = ["station", "obs_local", "obs_utc", "temp_c", "weather", "weather_icon",
+              "wind_speed_ms", "wind_dir", "pressure_hpa", "captured_utc"]
+VALUE_FIELDS = ["temp_c", "weather", "weather_icon", "wind_speed_ms", "wind_dir", "pressure_hpa"]
+REV_FIELDS = ["station", "obs_local", "captured_utc"] + [f + "_old" for f in VALUE_FIELDS] + \
+             [f + "_new" for f in VALUE_FIELDS]
+RUN_FIELDS = ["run_utc", "table_ok", "obs_terms", "stations_total", "rows_added",
+              "revisions", "map_saved", "note"]
+
+
+def get(url, timeout=60):
+    """GET with a few retries. meteo.bg returns 404 with real content, so only empty bodies count as failure."""
+    last = None
+    for _ in range(3):
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=timeout)
+            if r.content:
+                return r
+            last = f"empty body, HTTP {r.status_code}"
+        except requests.RequestException as e:
+            last = str(e)
+    raise RuntimeError(f"could not fetch {url}: {last}")
+
+
+def clean(cell_html):
+    text = re.sub(r"<[^>]+>", " ", cell_html)
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()
+
+
+def parse_table(page):
+    """Return a list of dicts, one per station row of the observations table."""
+    m = re.search(r"<table[^>]*>(.*?)</table>", page, re.S | re.I)
+    if not m or "Станция" not in m.group(1):
+        raise RuntimeError("observations table not found on the page")
+    rows = []
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", m.group(1), re.S | re.I):
+        cells = re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S | re.I)
+        if len(cells) != 7:
+            continue  # header row or unexpected layout
+        icon = re.search(r"naborizm/(image\d+)\.\w+", cells[3])
+        rows.append({
+            "station": clean(cells[0]),
+            "time_text": clean(cells[1]),
+            "temp_c": clean(cells[2]),
+            "weather": clean(cells[3]),
+            "weather_icon": icon.group(1) if icon else "",
+            "wind_speed_ms": clean(cells[4]),
+            "wind_dir": clean(cells[5]),
+            "pressure_hpa": clean(cells[6]),
+        })
+    if not rows:
+        raise RuntimeError("observations table has no station rows")
+    return rows
+
+
+def parse_time(text):
+    """'19.12.2026 г.14ч.' -> (local 'YYYY-MM-DD HH:00', UTC 'YYYY-MM-DD HH:00')."""
+    m = re.search(r"(\d{1,2})\.(\d{1,2})\.(\d{4})\D*?(\d{1,2})\s*ч", text)
+    if not m:
+        raise ValueError(f"unrecognised date/time: {text!r}")
+    d, mo, y, h = map(int, m.groups())
+    local = datetime(y, mo, d, h, tzinfo=SOFIA)
+    utc = local.astimezone(timezone.utc)
+    return local.strftime("%Y-%m-%d %H:00"), utc.strftime("%Y-%m-%d %H:00")
+
+
+def read_csv(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def append_csv(path, fields, rows):
+    if not rows:
+        return
+    new = not os.path.exists(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=fields)
+        if new:
+            w.writeheader()
+        w.writerows(rows)
+
+
+def capture_table(now_utc, covered):
+    page = get(TABLE_URL).content.decode("utf-8", "replace")
+    rows = parse_table(page)
+
+    obs_path = os.path.join(ROOT, "data", "observations.csv")
+    existing = {(r["station"], r["obs_local"]): r for r in read_csv(obs_path)}
+
+    added, revisions, terms = [], [], set()
+    for r in rows:
+        try:
+            obs_local, obs_utc = parse_time(r["time_text"])
+        except ValueError as e:
+            print("WARNING:", e, file=sys.stderr)
+            continue
+        terms.add(obs_local)
+        if r["station"] in covered:
+            continue
+        rec = {"station": r["station"], "obs_local": obs_local, "obs_utc": obs_utc,
+               "captured_utc": now_utc, **{k: r[k] for k in VALUE_FIELDS}}
+        key = (r["station"], obs_local)
+        old = existing.get(key)
+        if old is None:
+            added.append(rec)
+            existing[key] = rec
+        elif any(old.get(k, "") != rec[k] for k in VALUE_FIELDS):
+            rev = {"station": r["station"], "obs_local": obs_local, "captured_utc": now_utc}
+            for k in VALUE_FIELDS:
+                rev[k + "_old"] = old.get(k, "")
+                rev[k + "_new"] = rec[k]
+            revisions.append(rev)
+
+    append_csv(obs_path, OBS_FIELDS, added)
+    # Avoid logging the same revision on every hourly run: keep only revisions not logged before.
+    rev_path = os.path.join(ROOT, "data", "revisions.csv")
+    seen = {tuple(x.get(f, "") for f in REV_FIELDS if f != "captured_utc") for x in read_csv(rev_path)}
+    revisions = [x for x in revisions
+                 if tuple(x.get(f, "") for f in REV_FIELDS if f != "captured_utc") not in seen]
+    append_csv(rev_path, REV_FIELDS, revisions)
+
+    unknown = sorted({r["station"] for r in rows} - covered)
+    return {"terms": sorted(terms), "total": len(rows), "added": len(added),
+            "revisions": len(revisions), "kept_stations": unknown}
+
+
+def capture_map(now):
+    """Save the map image if it differs from the last saved one. Returns the saved path or ''."""
+    url = MAP_FALLBACK_URL
+    try:
+        page = get(MAP_PAGE_URL).content.decode("utf-8", "replace")
+        m = re.search(r'<img[^>]+src="([^"]*Observations[^"]*\.png)"', page)
+        if m:
+            url = requests.compat.urljoin(MAP_PAGE_URL, html.unescape(m.group(1)))
+    except RuntimeError as e:
+        print("WARNING: map page:", e, file=sys.stderr)
+
+    r = get(url)
+    if r.status_code != 200 or not r.content.startswith(b"\x89PNG"):
+        raise RuntimeError(f"map image not a PNG (HTTP {r.status_code}, {len(r.content)} bytes)")
+    digest = hashlib.sha256(r.content).hexdigest()
+
+    state_path = os.path.join(ROOT, "data", "map_state.json")
+    state = json.load(open(state_path, encoding="utf-8")) if os.path.exists(state_path) else {}
+    if state.get("sha256") == digest:
+        return ""
+
+    folder = os.path.join(ROOT, "archive", "map", now.strftime("%Y"), now.strftime("%m"))
+    os.makedirs(folder, exist_ok=True)
+    name = f"{now.strftime('%Y-%m-%d_%H%MZ')}_{digest[:8]}.png"
+    with open(os.path.join(folder, name), "wb") as f:
+        f.write(r.content)
+    state = {"sha256": digest, "file": f"archive/map/{now:%Y}/{now:%m}/{name}",
+             "saved_utc": now.strftime("%Y-%m-%d %H:%M"),
+             "last_modified": r.headers.get("Last-Modified", "")}
+    with open(state_path, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=1)
+    return state["file"]
+
+
+def main():
+    now = datetime.now(timezone.utc)
+    now_s = now.strftime("%Y-%m-%d %H:%M")
+    with open(os.path.join(ROOT, "config", "covered_stations.json"), encoding="utf-8") as f:
+        covered = set(json.load(f)["stations"])
+
+    run = {"run_utc": now_s, "table_ok": "0", "obs_terms": "", "stations_total": "",
+           "rows_added": "0", "revisions": "0", "map_saved": "", "note": ""}
+    errors = []
+    try:
+        t = capture_table(now_s, covered)
+        run.update(table_ok="1", obs_terms=" ".join(t["terms"]), stations_total=str(t["total"]),
+                   rows_added=str(t["added"]), revisions=str(t["revisions"]))
+        print(f"table: terms {t['terms']}, {t['total']} stations, kept {len(t['kept_stations'])}: "
+              f"{', '.join(t['kept_stations'])}; added {t['added']}, revisions {t['revisions']}")
+    except Exception as e:  # keep going so the map is still captured
+        errors.append(f"table: {e}")
+    try:
+        saved = capture_map(now)
+        run["map_saved"] = saved
+        print("map:", saved or "unchanged")
+    except Exception as e:
+        errors.append(f"map: {e}")
+
+    run["note"] = "; ".join(errors)
+    # Log only runs that changed something or failed, so quiet hourly runs make no commit.
+    if run["rows_added"] != "0" or run["revisions"] != "0" or run["map_saved"] or errors:
+        append_csv(os.path.join(ROOT, "data", "runs.csv"), RUN_FIELDS, [run])
+    if errors:
+        print("ERRORS:", run["note"], file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
