@@ -1,1 +1,40 @@
-# obs-capture
+# NIMH observations capture
+
+NIMH (meteo.bg) publishes the latest station observations every 3 hours, but keeps no public archive of them.
+This repository checks the two pages every hour with GitHub Actions and keeps a record:
+
+- **Table** – https://meteo.bg/bg/izmervania/tochki (station, time, temperature, weather, wind speed and direction, pressure)
+- **Map** – https://meteo.bg/bg/meteoNow (image `Observations.png`, saved whenever it changes)
+
+Only stations that are **not** already in the WMO/SYNOP exchange (Stringmeteo) are written to the table data.
+The skipped stations are listed in `config/covered_stations.json`; every other station on the NIMH table is recorded,
+including any station NIMH adds later. Remove a name from that list to start recording it.
+
+## Files
+
+| Path | Content |
+|---|---|
+| `data/observations.csv` | One row per station and observation term. `obs_local` is the time shown by NIMH (Sofia time), `obs_utc` the same in UTC. Values are stored exactly as shown (`-0` kept). `weather_icon` is the NIMH symbol code (e.g. `image05` and `image28` are both labelled "мъгла"). |
+| `data/revisions.csv` | Values that NIMH changed after the first capture of a station/term (the first capture stays in observations.csv). |
+| `archive/map/YYYY/MM/*.png` | Every new version of the map. File name = capture time (UTC) + short hash. |
+| `data/map_state.json` | Hash of the last saved map. |
+| `data/runs.csv` | Runs that added data, saved a map or failed. |
+
+## Schedule
+
+`.github/workflows/capture.yml` runs every 30 minutes, at minutes 17 and 47 (UTC), and can be started by hand (Actions → Capture NIMH observations → Run workflow).
+A term is lost only if NIMH replaces it before any run sees it (i.e. if all six runs in a 3-hour window fail). For exact run times, trigger the workflow from cron-job.org (see below).
+
+## Notes
+
+- meteo.bg answers with HTTP 404 but sends the full page; the script ignores the status code.
+- Run locally: `pip install -r requirements.txt` then `python scripts/capture.py`.
+
+## Exact timing with cron-job.org (optional)
+
+GitHub's scheduler can start runs late or skip them. cron-job.org can start the workflow on time instead:
+
+1. GitHub token: Settings → Developer settings → Personal access tokens → Fine-grained tokens. Give it access to this repository with Actions = "Read and write" (an existing token can be edited to add this repository).
+2. cron-job.org → Create cronjob. URL: `https://api.github.com/repos/<owner>/<repo>/actions/workflows/capture.yml/dispatches`. Schedule: every 30 minutes (e.g. minutes 17 and 47).
+3. Advanced: method POST; headers `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `Content-Type: application/json`; body `{"ref":"main"}`.
+4. Test run: response 204 = accepted.
