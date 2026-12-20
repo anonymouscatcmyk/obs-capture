@@ -6,7 +6,7 @@ This repository checks the two pages every 30 minutes with GitHub Actions and ke
 - **Table** – https://meteo.bg/bg/izmervania/tochki (station, time, temperature, weather, wind speed and direction, pressure)
 - **Map** – https://meteo.bg/bg/meteoNow (image `Observations.png`, saved whenever it changes)
 
-Only stations that are **not** already in the WMO/SYNOP exchange (Stringmeteo) are written to the table data.
+Only stations that are **not** already in the WMO/SYNOP exchange (in sites like Stringmeteo) are written to the table data.
 The skipped stations are listed in `config/covered_stations.json`; every other station on the NIMH table is recorded,
 including any station NIMH adds later. Remove a name from that list to start recording it.
 
