@@ -4,13 +4,15 @@ on:
   schedule:
     # Every 30 minutes, at minutes 17 and 47 (UTC), avoiding the busy :00/:30 slots.
     # NIMH publishes a new term every 3 hours, so this gives six chances per term.
-    # GitHub's own schedule can start late; cron-job.org can trigger the
-    # workflow_dispatch below at exact times, with this schedule kept as a fallback.
+    # cron-job.org starts the workflow_dispatch below at exact times. This schedule is only a
+    # fallback: a scheduled run stops right away when a cron-job.org (or manual) run has
+    # already succeeded in the last 25 minutes (step "Skip if cron-job.org already ran").
     - cron: "17,47 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: read   # lets the skip check list this workflow's earlier runs
 
 concurrency:
   group: capture
@@ -21,21 +23,43 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Skip if cron-job.org already ran
+        id: gate
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '-25 minutes' +%Y-%m-%dT%H:%M:%SZ)
+          n=$(gh run list -R "${{ github.repository }}" --workflow capture.yml --event workflow_dispatch \
+                --status success --limit 20 --json createdAt \
+                --jq "[.[] | select(.createdAt >= \"$since\")] | length" 2>/dev/null || echo 0)
+          if [ "${n:-0}" -gt 0 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "A cron-job.org/manual run succeeded since $since - this scheduled run is not needed."
+          else
+            echo "No successful cron-job.org/manual run since $since - running as backup."
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.gate.outputs.skip != 'true'
 
       - uses: actions/setup-python@v5
+        if: steps.gate.outputs.skip != 'true'
         with:
           python-version: "3.12"
 
       - name: Install dependencies
+        if: steps.gate.outputs.skip != 'true'
         run: pip install -r requirements.txt
 
       - name: Capture
         id: capture
+        if: steps.gate.outputs.skip != 'true'
         continue-on-error: true
         run: python scripts/capture.py
 
       - name: Commit new data
+        if: steps.gate.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898341+github-actions[bot]@users.noreply.github.com"
