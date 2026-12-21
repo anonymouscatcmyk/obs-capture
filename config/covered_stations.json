@@ -1,5 +1,5 @@
 {
-  "_comment": "Stations on the NIMH 'Измервания в точки' table that already reach the WMO/SYNOP exchange (available on Stringmeteo), so they are NOT recorded. Names must match the NIMH table exactly. Every other station on the table is recorded, including any new one NIMH adds later. Remove a name here to start recording that station. \"Силистра НИМХ\" is the same station as Stringmeteo's Силистра (15550).",
+  "_comment": "Stations on the NIMH 'Измервания в точки' table that already reach the WMO/SYNOP exchange (available on Stringmeteo), so they are NOT recorded. Names must match the NIMH table exactly. Every other station on the table is recorded, including any new one NIMH adds later. Remove a name here to start recording that station. Since 21 Dec 2026 both \"Силистра\" and \"Силистра НИМХ\" are recorded, to check which one is Stringmeteo's Силистра (15550): on 21 Dec 12 UTC Stringmeteo's 15550 (18.1 °C, 54 %, 2 m/s) matched \"Силистра\", not \"Силистра НИМХ\" (51 %, 1 m/s).",
   "stations": [
     "Ново село",
     "Видин",
@@ -13,8 +13,6 @@
     "Свищов",
     "Русе",
     "Разград",
-    "Силистра",
-    "Силистра НИМХ",
     "Варна",
     "Шабла",
     "Калиакра",
