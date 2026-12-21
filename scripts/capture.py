@@ -14,6 +14,11 @@ What is stored
   * data/revisions.csv     - if NIMH later shows different values for a station/term already stored,
                              the new values are logged here (the first capture stays in observations.csv)
   * archive/map/YYYY/MM/   - every new version of the map image (saved only when its content changes)
+  * archive/tmin/YYYY/MM/, archive/tmax/YYYY/MM/
+                           - NIMH's maps of the measured minimum and maximum temperatures
+                             (https://info.meteo.bg/i/meteo/png/0/Tmin.png and Tmax.png, shown on
+                             weather.bg "Текущи данни"); checked every run, saved only when the image
+                             changes, i.e. about once a day each (minimum after 06 UTC, maximum after 18 UTC)
   * data/runs.csv          - one line per run that added rows, saved a map or failed
 
 Notes
@@ -38,6 +43,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TABLE_URL = "https://meteo.bg/bg/izmervania/tochki"
 MAP_PAGE_URL = "https://meteo.bg/bg/meteoNow"
 MAP_FALLBACK_URL = "https://info.meteo.bg/i/meteo/png/0/Observations.png"
+MINMAX_URLS = {"tmin": "https://info.meteo.bg/i/meteo/png/0/Tmin.png",
+               "tmax": "https://info.meteo.bg/i/meteo/png/0/Tmax.png"}
 SOFIA = ZoneInfo("Europe/Sofia")
 
 HEADERS = {
@@ -209,6 +216,38 @@ def capture_map(now):
     return state["file"]
 
 
+def capture_minmax(now):
+    """Save the Tmin/Tmax maps when they change. Returns the list of saved paths."""
+    state_path = os.path.join(ROOT, "data", "minmax_state.json")
+    state = json.load(open(state_path, encoding="utf-8")) if os.path.exists(state_path) else {}
+    saved, errors = [], []
+    for kind, url in MINMAX_URLS.items():
+        try:
+            r = get(url)
+            if r.status_code != 200 or not r.content.startswith(b"\x89PNG"):
+                raise RuntimeError(f"not a PNG (HTTP {r.status_code}, {len(r.content)} bytes)")
+            digest = hashlib.sha256(r.content).hexdigest()
+            if state.get(kind, {}).get("sha256") == digest:
+                continue
+            folder = os.path.join(ROOT, "archive", kind, now.strftime("%Y"), now.strftime("%m"))
+            os.makedirs(folder, exist_ok=True)
+            name = f"{kind}_{now.strftime('%Y-%m-%d_%H%MZ')}_{digest[:8]}.png"
+            with open(os.path.join(folder, name), "wb") as f:
+                f.write(r.content)
+            state[kind] = {"sha256": digest, "file": f"archive/{kind}/{now:%Y}/{now:%m}/{name}",
+                           "saved_utc": now.strftime("%Y-%m-%d %H:%M"),
+                           "last_modified": r.headers.get("Last-Modified", "")}
+            saved.append(state[kind]["file"])
+        except Exception as e:
+            errors.append(f"{kind}: {e}")
+    if saved:
+        with open(state_path, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=1)
+    if errors:
+        raise RuntimeError("; ".join(errors) + (f" (saved {' '.join(saved)})" if saved else ""))
+    return saved
+
+
 def main():
     now = datetime.now(timezone.utc)
     now_s = now.strftime("%Y-%m-%d %H:%M")
@@ -232,6 +271,13 @@ def main():
         print("map:", saved or "unchanged")
     except Exception as e:
         errors.append(f"map: {e}")
+    try:
+        mm = capture_minmax(now)
+        if mm:
+            run["map_saved"] = " ".join(([run["map_saved"]] if run["map_saved"] else []) + mm)
+        print("min/max maps:", " ".join(mm) or "unchanged")
+    except Exception as e:
+        errors.append(f"min/max maps: {e}")
 
     run["note"] = "; ".join(errors)
     # Log only runs that changed something or failed, so quiet hourly runs make no commit.
