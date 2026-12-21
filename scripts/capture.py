@@ -24,6 +24,11 @@ What is stored
                              to 07:30 local time on the date, snow cover at 07:30; published once a day around 12 h
                              Sofia time). Checked hourly between 08 and 20 UTC; one row per date and station,
                              later changes by NIMH overwrite the row and are logged in data/precip_revisions.csv.
+  * data/surface_temp.csv  - weather.bg "Текущи данни", table "tS": the latest synoptic term at ALL ~44 NIMH synoptic
+                             stations (air temperature at 2 m with decimals, relative humidity, wind speed, cloud cover
+                             in tenths and the modelled temperature of the ground surface). Checked every run; one row
+                             per term and station, later changes by NIMH overwrite the row and are logged in
+                             data/surface_revisions.csv.
   * data/runs.csv          - one line per run that added rows, saved a map or failed
 
 Notes
@@ -259,6 +264,16 @@ PRECIP_FIELDS = ["date", "station_no", "station", "kind", "precip_mm", "precip_r
 PREV_FIELDS = ["date", "station_no", "captured_utc", "field", "old", "new"]
 
 
+_PAGES = {}
+
+
+def weather_bg():
+    """The weather.bg page is read once per run and shared by the precipitation and surface tables."""
+    if PRECIP_URL not in _PAGES:
+        _PAGES[PRECIP_URL] = get(PRECIP_URL).content.decode("utf-8", "replace")
+    return _PAGES[PRECIP_URL]
+
+
 def _div(page, div_id):
     i = page.find(f'id="{div_id}"')
     if i < 0:
@@ -304,8 +319,7 @@ def capture_precip(now, now_s):
     """Store NIMH's daily precipitation/snow table. Returns (date, added, changed) or None when skipped."""
     if not (8 <= now.hour <= 20) or now.minute >= 30:
         return None
-    page = get(PRECIP_URL).content.decode("utf-8", "replace")
-    date, rows = parse_precip(page)
+    date, rows = parse_precip(weather_bg())
     path = os.path.join(ROOT, "data", "precip_daily.csv")
     old = read_csv(path)
     index = {(r["date"], r["station_no"]): k for k, r in enumerate(old)}
@@ -330,6 +344,57 @@ def capture_precip(now, now_s):
             w.writeheader(); w.writerows(old)
         append_csv(os.path.join(ROOT, "data", "precip_revisions.csv"), PREV_FIELDS, revs)
     return date, added, len(revs)
+
+
+SURF_FIELDS = ["term_utc", "station", "temp_c", "rh_pct", "wind_ms", "cloud_tenths", "surface_temp_c", "captured_utc"]
+SREV_FIELDS = ["term_utc", "station", "captured_utc", "field", "old", "new"]
+
+
+def parse_surface(page):
+    """-> (term 'YYYY-MM-DD HH:00', [rows]) from weather.bg's table of ground-surface temperature (div tS)."""
+    block = _div(page, "tS")
+    m = re.search(r"(\d{2})\.(\d{2})\.(\d{4})\s*в\s*(\d{1,2})\s*ч", block)
+    if not m:
+        raise RuntimeError("term not found in the surface-temperature table")
+    term = f"{m.group(3)}-{m.group(2)}-{m.group(1)} {int(m.group(4)):02d}:00"
+    num = lambda v: v[:-1] if v.endswith(".") else v  # "0." -> "0"
+    rows = []
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", block, re.S | re.I):
+        c = [clean(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S | re.I)]
+        if len(c) != 6 or not c[0]:
+            continue
+        rows.append({"term_utc": term, "station": c[0], "temp_c": num(c[1]), "rh_pct": num(c[2]),
+                     "wind_ms": num(c[3]), "cloud_tenths": num(c[4]), "surface_temp_c": num(c[5])})
+    if len(rows) < 30:
+        raise RuntimeError(f"surface-temperature table has only {len(rows)} stations")
+    return term, rows
+
+
+def capture_surface(now_s):
+    """Store the latest term of the surface-temperature table. Returns (term, added, changed)."""
+    term, rows = parse_surface(weather_bg())
+    path = os.path.join(ROOT, "data", "surface_temp.csv")
+    old = read_csv(path)
+    index = {(r["term_utc"], r["station"]): k for k, r in enumerate(old)}
+    added, revs = 0, []
+    for r in rows:
+        r["captured_utc"] = now_s
+        k = index.get((term, r["station"]))
+        if k is None:
+            old.append(r); added += 1
+            continue
+        ch = [f for f in SURF_FIELDS[2:-1] if old[k].get(f, "") != r[f]]
+        revs += [{"term_utc": term, "station": r["station"], "captured_utc": now_s,
+                  "field": f, "old": old[k].get(f, ""), "new": r[f]} for f in ch]
+        if ch:
+            old[k] = r
+    if added or revs:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=SURF_FIELDS)
+            w.writeheader(); w.writerows(old)
+        append_csv(os.path.join(ROOT, "data", "surface_revisions.csv"), SREV_FIELDS, revs)
+    return term, added, len(revs)
 
 
 def main():
@@ -369,6 +434,12 @@ def main():
             print(f"precipitation/snow {pr[0]}: added {pr[1]}, changed values {pr[2]}")
     except Exception as e:
         errors.append(f"precipitation: {e}")
+
+    try:
+        sf = capture_surface(now_s)
+        print(f"surface temperature {sf[0]} UTC: added {sf[1]}, changed values {sf[2]}")
+    except Exception as e:
+        errors.append(f"surface temperature: {e}")
 
     run["note"] = "; ".join(errors)
     # Log only runs that changed something or failed, so quiet hourly runs make no commit.
