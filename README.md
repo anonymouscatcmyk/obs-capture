@@ -18,6 +18,8 @@ including any station NIMH adds later. Remove a name from that list to start rec
 | `data/revisions.csv` | Values that NIMH changed after the first capture of a station/term (the first capture stays in observations.csv). |
 | `archive/map/YYYY/MM/*.png` | Every new version of the map. File name = capture time (UTC) + short hash. |
 | `data/map_state.json` | Hash of the last saved map. |
+| `archive/tmin/YYYY/MM/*.png`, `archive/tmax/YYYY/MM/*.png` | NIMH's maps of the measured minimum and maximum temperatures (Tmin.png / Tmax.png, shown on weather.bg). Checked every run, saved only when the image changes: about once a day each (minimum after 06 UTC, maximum after 18 UTC). |
+| `data/minmax_state.json` | Hashes of the last saved min/max maps. |
 | `data/runs.csv` | Runs that added data, saved a map or failed. |
 
 ## Schedule
