@@ -19,6 +19,11 @@ What is stored
                              (https://info.meteo.bg/i/meteo/png/0/Tmin.png and Tmax.png, shown on
                              weather.bg "Текущи данни"); checked every run, saved only when the image
                              changes, i.e. about once a day each (minimum after 06 UTC, maximum after 18 UTC)
+  * data/precip_daily.csv  - NIMH's daily precipitation and snow-cover tables for 166 stations
+                             (weather.bg "Текущи данни", tables "tRain" and "tSnow"; 24 h from 07:30 the day before
+                             to 07:30 local time on the date, snow cover at 07:30; published once a day around 12 h
+                             Sofia time). Checked hourly between 08 and 20 UTC; one row per date and station,
+                             later changes by NIMH overwrite the row and are logged in data/precip_revisions.csv.
   * data/runs.csv          - one line per run that added rows, saved a map or failed
 
 Notes
@@ -248,6 +253,85 @@ def capture_minmax(now):
     return saved
 
 
+PRECIP_URL = "https://weather.bg/index.php?koiFail=tekushti&lng=0"
+PRECIP_FIELDS = ["date", "station_no", "station", "kind", "precip_mm", "precip_raw", "phenomenon",
+                 "snow_raw", "rain_table_raw", "norm_month_mm", "captured_utc"]
+PREV_FIELDS = ["date", "station_no", "captured_utc", "field", "old", "new"]
+
+
+def _div(page, div_id):
+    i = page.find(f'id="{div_id}"')
+    if i < 0:
+        raise RuntimeError(f"{div_id} not found on weather.bg")
+    j = page.find('class="card"', i)
+    return page[i:j if j > 0 else len(page)]
+
+
+def _date(block):
+    m = re.search(r"(\d{2})\.(\d{2})\.(\d{4})", block)
+    if not m:
+        raise RuntimeError("date not found in precipitation table")
+    return f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
+
+
+def parse_precip(page):
+    """-> (date, {station_no: row}) from the two tables of weather.bg."""
+    snow, rain = _div(page, "tSnow"), _div(page, "tRain")
+    d_snow, d_rain = _date(snow), _date(rain)
+    rows = {}
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", snow, re.S | re.I):
+        c = [clean(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S | re.I)]
+        if len(c) != 6 or not c[0].isdigit():
+            continue
+        raw = c[3]
+        mm = ""
+        if re.fullmatch(r"\d+", raw):
+            mm = f"{int(raw) / 10:.1f}"
+        rows[c[0]] = {"date": d_snow, "station_no": c[0], "station": c[1], "kind": c[2], "precip_mm": mm,
+                      "precip_raw": raw, "phenomenon": c[4], "snow_raw": c[5], "rain_table_raw": "", "norm_month_mm": ""}
+    if d_rain == d_snow:
+        for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", rain, re.S | re.I):
+            c = [clean(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S | re.I)]
+            if len(c) != 4 or not c[0].isdigit() or c[0] not in rows:
+                continue
+            rows[c[0]]["rain_table_raw"], rows[c[0]]["norm_month_mm"] = c[2], c[3]
+    if len(rows) < 100:
+        raise RuntimeError(f"precipitation table has only {len(rows)} stations")
+    return d_snow, rows
+
+
+def capture_precip(now, now_s):
+    """Store NIMH's daily precipitation/snow table. Returns (date, added, changed) or None when skipped."""
+    if not (8 <= now.hour <= 20) or now.minute >= 30:
+        return None
+    page = get(PRECIP_URL).content.decode("utf-8", "replace")
+    date, rows = parse_precip(page)
+    path = os.path.join(ROOT, "data", "precip_daily.csv")
+    old = read_csv(path)
+    index = {(r["date"], r["station_no"]): k for k, r in enumerate(old)}
+    added, revs = 0, []
+    for no, r in rows.items():
+        r["captured_utc"] = now_s
+        k = index.get((date, no))
+        if k is None:
+            old.append(r); added += 1
+            continue
+        for f in PRECIP_FIELDS[2:-1]:
+            if old[k].get(f, "") != r[f]:
+                revs.append({"date": date, "station_no": no, "captured_utc": now_s,
+                             "field": f, "old": old[k].get(f, ""), "new": r[f]})
+        if any(old[k].get(f, "") != r[f] for f in PRECIP_FIELDS[2:-1]):
+            old[k] = r
+    if added or revs:
+        old.sort(key=lambda r: (r["date"], int(r["station_no"])))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=PRECIP_FIELDS)
+            w.writeheader(); w.writerows(old)
+        append_csv(os.path.join(ROOT, "data", "precip_revisions.csv"), PREV_FIELDS, revs)
+    return date, added, len(revs)
+
+
 def main():
     now = datetime.now(timezone.utc)
     now_s = now.strftime("%Y-%m-%d %H:%M")
@@ -278,6 +362,13 @@ def main():
         print("min/max maps:", " ".join(mm) or "unchanged")
     except Exception as e:
         errors.append(f"min/max maps: {e}")
+
+    try:
+        pr = capture_precip(now, now_s)
+        if pr:
+            print(f"precipitation/snow {pr[0]}: added {pr[1]}, changed values {pr[2]}")
+    except Exception as e:
+        errors.append(f"precipitation: {e}")
 
     run["note"] = "; ".join(errors)
     # Log only runs that changed something or failed, so quiet hourly runs make no commit.
