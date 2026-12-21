@@ -22,6 +22,8 @@ including any station NIMH adds later. Remove a name from that list to start rec
 | `data/minmax_state.json` | Hashes of the last saved min/max maps. |
 | `data/precip_daily.csv` | NIMH's daily precipitation and snow-cover table for 166 stations (weather.bg "Текущи данни"): date, station number and name, station kind, precipitation in mm (from the table in tenths of mm), phenomenon, snow cover as shown (cm or symbols such as P%A), the value of the second table in mm and the station's December-type monthly norm. 24 h from 07:30 the day before to 07:30 on the date. Checked hourly 08–20 UTC; later changes overwrite the row. |
 | `data/precip_revisions.csv` | Every value NIMH changed after it was first saved (date, station, field, old, new). |
+| `data/surface_temp.csv` | weather.bg "Текущи данни", table of the ground-surface temperature: the latest synoptic term at all ~43 NIMH synoptic stations — air temperature at 2 m (to 0.1 °C), relative humidity, wind speed, cloud cover in tenths and NIMH's modelled temperature of the grass/snow surface. One row per term and station; checked every run. |
+| `data/surface_revisions.csv` | Every value of that table NIMH changed after it was first saved (term, station, field, old, new). |
 | `data/runs.csv` | Runs that added data, saved a map or failed. |
 
 ## Schedule
