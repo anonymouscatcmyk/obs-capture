@@ -42,3 +42,4 @@ run_utc,table_ok,obs_terms,stations_total,rows_added,revisions,map_saved,note
 2026-12-22 02:47,1,2026-12-22 02:00,43,0,0,,surface temperature: surface-temperature table has only 0 stations
 2026-12-22 03:47,1,2026-12-22 05:00,44,12,0,archive/map/2026/12/2026-12-22_0347Z_f4638689.png,
 2026-12-22 05:47,1,2026-12-22 05:00,44,0,0,archive/map/2026/12/2026-12-22_0547Z_307a2ad0.png,
+2026-12-22 06:47,1,2026-12-22 08:00,44,12,0,archive/map/2026/12/2026-12-22_0647Z_e78e5da7.png archive/tmin/2026/12/tmin_2026-12-22_0647Z_372fed50.png,

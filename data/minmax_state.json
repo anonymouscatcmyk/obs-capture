@@ -1,9 +1,9 @@
 {
  "tmin": {
-  "sha256": "bc5217078649182d520202e63b59815453be8c5b5ec2d3f360f1581f247f7596",
-  "file": "archive/tmin/2026/12/tmin_2026-12-21_0722Z_bc521707.png",
-  "saved_utc": "2026-12-21 07:22",
-  "last_modified": "Mon, 21 Dec 2026 06:20:54 GMT"
+  "sha256": "372fed50ca5abf51038c6764d5bd8e1eb0a85912af5c73ecd188b0696b280461",
+  "file": "archive/tmin/2026/12/tmin_2026-12-22_0647Z_372fed50.png",
+  "saved_utc": "2026-12-22 06:47",
+  "last_modified": "Tue, 22 Dec 2026 06:20:12 GMT"
  },
  "tmax": {
   "sha256": "16042692d553499a1642d3770db3db2fdb76c9f53369d66ef4efafa1e1fa0bfb",
