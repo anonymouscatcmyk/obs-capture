@@ -44,7 +44,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import requests
@@ -357,6 +357,12 @@ def parse_surface(page):
     if not m:
         raise RuntimeError("term not found in the surface-temperature table")
     term = f"{m.group(3)}-{m.group(2)}-{m.group(1)} {int(m.group(4)):02d}:00"
+    # The heading's date is the page's local (Sofia) date, not the term's UTC date: after local midnight the
+    # 21 UTC term is shown with the new date. A term later than now therefore belongs to the day before.
+    t = datetime.strptime(term, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+    while t > datetime.now(timezone.utc) + timedelta(minutes=30):
+        t -= timedelta(days=1)
+    term = t.strftime("%Y-%m-%d %H:%M")
     num = lambda v: v[:-1] if v.endswith(".") else v  # "0." -> "0"
     rows = []
     for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", block, re.S | re.I):
@@ -365,6 +371,8 @@ def parse_surface(page):
             continue
         rows.append({"term_utc": term, "station": c[0], "temp_c": num(c[1]), "rh_pct": num(c[2]),
                      "wind_ms": num(c[3]), "cloud_tenths": num(c[4]), "surface_temp_c": num(c[5])})
+    if not rows:   # NIMH empties the table for a while around 00 UTC: nothing to save, not an error
+        return term, rows
     if len(rows) < 30:
         raise RuntimeError(f"surface-temperature table has only {len(rows)} stations")
     return term, rows
@@ -375,6 +383,9 @@ def capture_surface(now_s):
     term, rows = parse_surface(weather_bg())
     path = os.path.join(ROOT, "data", "surface_temp.csv")
     old = read_csv(path)
+    n0 = len(old)   # drop rows saved under a wrong date before 22 Dec 2026 (term later than its capture)
+    old = [r for r in old if r["term_utc"] <= r.get("captured_utc", "9")]
+    fixed = n0 - len(old)
     index = {(r["term_utc"], r["station"]): k for k, r in enumerate(old)}
     added, revs = 0, []
     for r in rows:
@@ -388,7 +399,7 @@ def capture_surface(now_s):
                   "field": f, "old": old[k].get(f, ""), "new": r[f]} for f in ch]
         if ch:
             old[k] = r
-    if added or revs:
+    if added or revs or fixed:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=SURF_FIELDS)
