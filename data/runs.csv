@@ -101,3 +101,4 @@ run_utc,table_ok,obs_terms,stations_total,rows_added,revisions,map_saved,note
 2026-12-26 07:17,0,,,0,0,,"table: could not fetch https://meteo.bg/bg/izmervania/tochki: HTTPSConnectionPool(host='meteo.bg', port=443): Read timed out. (read timeout=60)"
 2026-12-26 09:47,1,2026-12-26 11:00,44,12,0,archive/map/2026/12/2026-12-26_0947Z_004169e5.png,
 2026-12-26 12:47,1,2026-12-26 14:00,44,12,0,archive/map/2026/12/2026-12-26_1247Z_177e009e.png,
+2026-12-26 15:47,1,2026-12-26 17:00,44,12,0,archive/map/2026/12/2026-12-26_1547Z_0fe14203.png,
