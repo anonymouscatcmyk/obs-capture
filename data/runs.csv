@@ -197,3 +197,4 @@ run_utc,table_ok,obs_terms,stations_total,rows_added,revisions,map_saved,note
 2027-01-02 06:47,1,2027-01-02 08:00,44,12,0,archive/map/2027/01/2027-01-02_0647Z_e8024b90.png archive/tmin/2027/01/tmin_2027-01-02_0647Z_bd1cd96a.png,
 2027-01-02 08:17,1,2027-01-02 08:00,44,0,0,,precipitation: date not found in precipitation table
 2027-01-02 09:17,1,2027-01-02 08:00,44,0,0,,precipitation: date not found in precipitation table
+2027-01-02 09:47,1,2027-01-02 11:00,44,12,0,archive/map/2027/01/2027-01-02_0947Z_fc5c60c0.png,
